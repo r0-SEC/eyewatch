@@ -1,0 +1,11 @@
+// Settings shared by the app and test targets.
+//
+// BUNDLE IDENTIFIER
+// Replace the value below with an identifier that is unique to you (reverse-DNS style,
+// e.g. com.yourname.eyewatch). A free Apple ID can only sign identifiers nobody else uses.
+// It can also be overridden without editing this file:
+//   - xcodebuild ... PRODUCT_BUNDLE_IDENTIFIER=com.yourname.eyewatch
+//   - GitHub Actions: repository variable EYEWATCH_BUNDLE_ID
+//   - Sideloadly: Advanced Options > Bundle ID
+EYEWATCH_BUNDLE_ID = io.github.CHANGE-ME.eyewatch
+PRODUCT_BUNDLE_IDENTIFIER = $(EYEWATCH_BUNDLE_ID)
