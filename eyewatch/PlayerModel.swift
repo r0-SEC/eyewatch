@@ -17,11 +17,17 @@ final class PlayerModel: ObservableObject {
     private var statusObservation: NSKeyValueObservation?
     private var lastReportedPosition: Double = 0
     private let fileName: String?
+    private let isServerStream: Bool
 
     init(url: URL?, startAt: Double, fileName: String?) {
         self.fileName = fileName
+        self.isServerStream = url.map { MediaFileOperations.isServerStreamURL($0) } ?? false
         guard let url else {
             errorMessage = "This video is no longer available. Its file is missing and it has no online address."
+            return
+        }
+        if MediaFileOperations.isLoopbackHost(url.host) {
+            errorMessage = "This link points to 127.0.0.1, which on an iPhone means the iPhone itself, not your PC.\n\nOpen Settings > Streaming server and enter your PC's address (for example 192.168.1.50:11470). Links keep working after that without being added again."
             return
         }
 
@@ -81,7 +87,9 @@ final class PlayerModel: ObservableObject {
         guard item.status == .failed else { return }
         var message = "This video can't be played."
         if let reason = item.error?.localizedDescription { message += "\n\(reason)" }
-        if MediaFileOperations.likelyUnsupportedByAVPlayer(fileName) {
+        if isServerStream {
+            message += "\n\nThis video comes from a streaming server. Check that the server is running on your PC, that the iPhone is on the same Wi-Fi, and that Local Network access is allowed for eyewatch (iPhone Settings > eyewatch). Videos from such servers are often MKV or use AC3/DTS sound, which the built-in iOS player cannot play."
+        } else if MediaFileOperations.likelyUnsupportedByAVPlayer(fileName) {
             message += "\n\nThis file format (MKV, AVI, WebM and similar) is usually not supported by the built-in iOS player. Converting the video to MP4 (H.264/HEVC) usually fixes it."
         }
         errorMessage = message

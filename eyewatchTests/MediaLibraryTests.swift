@@ -190,6 +190,49 @@ final class MediaLibraryTests: XCTestCase {
         XCTAssertEqual(second.subtitleBackgroundOpacity, 0.25, accuracy: 0.0001)
         XCTAssertEqual(second.subtitleBottomPadding, 120)
     }
+
+    @MainActor func testLoopbackLinkNeedsServerAddressFirst() {
+        let library = makeLibrary()
+        XCTAssertThrowsError(try library.addRemoteStream(from: "http://127.0.0.1:11470/845c5075fbf94cf777df365d7b894a1e91f0afb3/102?")) { error in
+            XCTAssertEqual(error as? RemoteAddError, RemoteAddError.loopbackWithoutServer)
+        }
+        XCTAssertTrue(library.items.isEmpty)
+        XCTAssertThrowsError(try library.addRemoteStream(from: "not a link"))
+    }
+
+    @MainActor func testServerLinkIsStoredAsPastedAndResolvedWhenPlayed() throws {
+        let library = makeLibrary()
+        library.streamingServerText = "192.168.1.50"
+        let pasted = "http://127.0.0.1:11470/845c5075fbf94cf777df365d7b894a1e91f0afb3/102?external=1&download=1"
+        let item = try library.addRemoteStream(from: pasted, title: "  My film  ")
+
+        XCTAssertEqual(item.title, "My film")
+        XCTAssertEqual(item.remoteURL?.absoluteString, pasted)    // stored unchanged
+        XCTAssertEqual(library.playbackURL(for: item)?.absoluteString,
+                       "http://192.168.1.50:11470/845c5075fbf94cf777df365d7b894a1e91f0afb3/102?external=1&download=1")
+
+        // Changing the address later fixes already-stored links.
+        library.streamingServerText = "192.168.1.77:11470"
+        XCTAssertEqual(library.playbackURL(for: item)?.host, "192.168.1.77")
+    }
+
+    @MainActor func testEmptyTitleFallsBackToGeneratedTitle() throws {
+        let library = makeLibrary()
+        library.streamingServerText = "192.168.1.50"
+        let item = try library.addRemoteStream(from: "http://127.0.0.1:11470/845c5075fbf94cf777df365d7b894a1e91f0afb3/102", title: "   ")
+        XCTAssertEqual(item.title, "Stream 845c5075 · file 102")
+    }
+
+    @MainActor func testRegularLinksDoNotNeedAServer() throws {
+        let library = makeLibrary()
+        let item = try library.addRemoteStream(from: "https://example.com/video.mp4")
+        XCTAssertEqual(library.playbackURL(for: item)?.absoluteString, "https://example.com/video.mp4")
+    }
+
+    @MainActor func testServerAddressIsPersisted() {
+        makeLibrary().streamingServerText = "192.168.1.50:11470"
+        XCTAssertEqual(makeLibrary().streamingServerText, "192.168.1.50:11470")
+    }
 }
 
 final class MediaItemTests: XCTestCase {

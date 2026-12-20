@@ -118,4 +118,78 @@ final class MediaFileOperationsTests: XCTestCase {
         XCTAssertFalse(MediaFileOperations.likelyUnsupportedByAVPlayer("a.mp4"))
         XCTAssertFalse(MediaFileOperations.likelyUnsupportedByAVPlayer(nil))
     }
+
+    // MARK: Streaming-server links
+
+    private let streamHash = "845c5075fbf94cf777df365d7b894a1e91f0afb3"
+
+    func testLoopbackDetection() {
+        XCTAssertTrue(MediaFileOperations.isLoopbackHost("127.0.0.1"))
+        XCTAssertTrue(MediaFileOperations.isLoopbackHost("127.1.2.3"))
+        XCTAssertTrue(MediaFileOperations.isLoopbackHost("localhost"))
+        XCTAssertTrue(MediaFileOperations.isLoopbackHost("LOCALHOST"))
+        XCTAssertTrue(MediaFileOperations.isLoopbackHost("::1"))
+        XCTAssertFalse(MediaFileOperations.isLoopbackHost("192.168.1.50"))
+        XCTAssertFalse(MediaFileOperations.isLoopbackHost("127.example.com"))
+        XCTAssertFalse(MediaFileOperations.isLoopbackHost("example.com"))
+        XCTAssertFalse(MediaFileOperations.isLoopbackHost(nil))
+    }
+
+    func testBothSampleLinksAreAcceptedAsURLs() throws {
+        let plain = "http://127.0.0.1:11470/\(streamHash)/102?"
+        let withQuery = "http://127.0.0.1:11470/\(streamHash)/102?external=1&download=1"
+        XCTAssertNotNil(MediaFileOperations.validatedRemoteURL(from: plain))
+        XCTAssertNotNil(MediaFileOperations.validatedRemoteURL(from: withQuery))
+    }
+
+    func testServerBaseNormalisation() {
+        XCTAssertEqual(MediaFileOperations.normalizedServerBase(from: "192.168.1.50")?.absoluteString, "http://192.168.1.50:11470")
+        XCTAssertEqual(MediaFileOperations.normalizedServerBase(from: " 192.168.1.50:11470 ")?.absoluteString, "http://192.168.1.50:11470")
+        XCTAssertEqual(MediaFileOperations.normalizedServerBase(from: "http://192.168.1.50:11470/some/path?x=1")?.absoluteString, "http://192.168.1.50:11470")
+        XCTAssertEqual(MediaFileOperations.normalizedServerBase(from: "http://my-pc.local")?.port, 11470)
+        XCTAssertEqual(MediaFileOperations.normalizedServerBase(from: "http://user:secret@192.168.1.50:11470")?.absoluteString, "http://192.168.1.50:11470")
+    }
+
+    func testServerBaseRejectsLoopbackEmptyAndOtherSchemes() {
+        XCTAssertNil(MediaFileOperations.normalizedServerBase(from: ""))
+        XCTAssertNil(MediaFileOperations.normalizedServerBase(from: "   "))
+        XCTAssertNil(MediaFileOperations.normalizedServerBase(from: "127.0.0.1"))
+        XCTAssertNil(MediaFileOperations.normalizedServerBase(from: "localhost:11470"))
+        XCTAssertNil(MediaFileOperations.normalizedServerBase(from: "ftp://192.168.1.50"))
+    }
+
+    func testLoopbackLinkIsRewrittenToTheServerKeepingPathAndQuery() throws {
+        let base = try XCTUnwrap(MediaFileOperations.normalizedServerBase(from: "192.168.1.50:11470"))
+
+        let withQuery = try XCTUnwrap(URL(string: "http://127.0.0.1:11470/\(streamHash)/102?external=1&download=1"))
+        XCTAssertEqual(MediaFileOperations.rewritingLoopback(withQuery, toServer: base).absoluteString,
+                       "http://192.168.1.50:11470/\(streamHash)/102?external=1&download=1")
+
+        let trailingQuestionMark = try XCTUnwrap(URL(string: "http://127.0.0.1:11470/\(streamHash)/102?"))
+        let rewritten = MediaFileOperations.rewritingLoopback(trailingQuestionMark, toServer: base)
+        XCTAssertEqual(rewritten.host, "192.168.1.50")
+        XCTAssertEqual(rewritten.port, 11470)
+        XCTAssertEqual(rewritten.path, "/\(streamHash)/102")
+
+        let differentPort = try XCTUnwrap(URL(string: "http://localhost:8080/a/b.mp4"))
+        let other = MediaFileOperations.rewritingLoopback(differentPort, toServer: base)
+        XCTAssertEqual(other.host, "192.168.1.50")
+        XCTAssertEqual(other.path, "/a/b.mp4")
+    }
+
+    func testNonLoopbackLinksAreNeverRewritten() throws {
+        let base = try XCTUnwrap(MediaFileOperations.normalizedServerBase(from: "192.168.1.50:11470"))
+        let remote = try XCTUnwrap(URL(string: "https://example.com/video.mp4?a=1"))
+        XCTAssertEqual(MediaFileOperations.rewritingLoopback(remote, toServer: base), remote)
+    }
+
+    func testServerStreamTitleAndDetection() throws {
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:11470/\(streamHash)/102?"))
+        XCTAssertEqual(MediaFileOperations.title(forRemoteURL: url), "Stream 845c5075 · file 102")
+        XCTAssertTrue(MediaFileOperations.isServerStreamURL(url))
+        let normal = try XCTUnwrap(URL(string: "https://example.com/a/b.mp4"))
+        XCTAssertFalse(MediaFileOperations.isServerStreamURL(normal))
+        let shortHash = try XCTUnwrap(URL(string: "http://example.com/abc123/5"))
+        XCTAssertFalse(MediaFileOperations.isServerStreamURL(shortHash))
+    }
 }

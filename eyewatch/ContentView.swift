@@ -7,7 +7,10 @@ struct ContentView: View {
     @State private var showVideoImporter = false
     @State private var showURLSheet = false
     @State private var urlText = ""
+    @State private var titleText = ""
     @State private var urlError: String?
+    @State private var serverTestResult: String?
+    @State private var isTestingServer = false
     @State private var searchText = ""
 
     private let accent = Color(red: 0.42, green: 0.78, blue: 0.72)
@@ -65,22 +68,25 @@ struct ContentView: View {
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    TextField("Title (optional)", text: $titleText)
                 } header: {
-                    Text("Direct video URL")
+                    Text("Video link")
                 } footer: {
-                    Text("The link must point straight to a video file (for example .mp4 or .m3u8) that you are allowed to watch. Plain http:// works on your local network only.")
+                    Text("Paste a direct video link, or a link from your streaming server such as http://127.0.0.1:11470/… . Plain http:// works on your local network only.")
                 }
                 if let urlError {
                     Text(urlError).font(.footnote).foregroundColor(.red)
                 }
+                streamingServerSection
                 Button("Add stream") {
-                    if let url = MediaFileOperations.validatedRemoteURL(from: urlText) {
-                        library.addRemoteURL(url)
+                    do {
+                        try library.addRemoteStream(from: urlText, title: titleText)
                         urlText = ""
+                        titleText = ""
                         urlError = nil
                         showURLSheet = false
-                    } else {
-                        urlError = "Enter a valid http:// or https:// address."
+                    } catch {
+                        urlError = error.localizedDescription
                     }
                 }
             }
@@ -91,6 +97,43 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    /// Address of the PC that runs the streaming server. Shared by the add-link sheet and Settings.
+    private var streamingServerSection: some View {
+        Section {
+            TextField("192.168.1.50:11470", text: $library.streamingServerText)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button {
+                Task { await runServerTest() }
+            } label: {
+                HStack {
+                    Text("Test connection")
+                    if isTestingServer {
+                        Spacer()
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(isTestingServer || library.streamingServerBase == nil)
+            if let serverTestResult {
+                Text(serverTestResult).font(.footnote).foregroundColor(.secondary)
+            }
+        } header: {
+            Text("Streaming server on your PC")
+        } footer: {
+            Text("Links that start with 127.0.0.1 or localhost only work on the PC itself. Enter the PC's local address here (on the PC run ipconfig and look for IPv4 Address) and eyewatch uses it automatically for those links. The iPhone and the PC must be on the same Wi-Fi.")
+        }
+    }
+
+    private func runServerTest() async {
+        guard let base = library.streamingServerBase else { return }
+        isTestingServer = true
+        serverTestResult = nil
+        serverTestResult = await StreamingServerTester.test(base: base)
+        isTestingServer = false
     }
 
     // MARK: - Screens
@@ -214,6 +257,7 @@ struct ContentView: View {
                 Text("Direct HTTP(S) video links and files from the Files app are supported. MKV, AVI and WebM files usually cannot be played by the built-in iOS player. Torrentio needs a separate compatible streaming server and is not built in.")
                     .font(.caption).foregroundColor(.secondary)
             }
+            streamingServerSection
             Section("Storage") {
                 Text("Offline videos are stored inside the app and are not included in iCloud backups.")
                 Text("Deleting the app removes its local media.")

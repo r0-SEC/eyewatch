@@ -1,6 +1,20 @@
 import Foundation
 import SwiftUI
 
+enum RemoteAddError: LocalizedError {
+    case invalid
+    case loopbackWithoutServer
+
+    var errorDescription: String? {
+        switch self {
+        case .invalid:
+            return "Enter a valid http:// or https:// address."
+        case .loopbackWithoutServer:
+            return "Links starting with 127.0.0.1 or localhost point to the device itself. On an iPhone that is not your PC. Enter your PC's address below (for example 192.168.1.50:11470), then add the link again."
+        }
+    }
+}
+
 @MainActor
 final class MediaLibrary: ObservableObject {
 
@@ -34,6 +48,17 @@ final class MediaLibrary: ObservableObject {
         didSet { defaults.set(subtitleBottomPadding, forKey: PreferenceKey.bottomPadding) }
     }
 
+    // MARK: Streaming server (for links that start with 127.0.0.1 / localhost)
+
+    /// Address of the PC that runs the streaming server, e.g. "192.168.1.50:11470".
+    @Published var streamingServerText: String = "" {
+        didSet { defaults.set(streamingServerText, forKey: PreferenceKey.streamingServer) }
+    }
+
+    var streamingServerBase: URL? {
+        MediaFileOperations.normalizedServerBase(from: streamingServerText)
+    }
+
     // MARK: Storage
 
     let mediaFolder: URL
@@ -46,6 +71,7 @@ final class MediaLibrary: ObservableObject {
         static let color = "subtitle.color"
         static let background = "subtitle.backgroundOpacity"
         static let bottomPadding = "subtitle.bottomPadding"
+        static let streamingServer = "streamingServer.address"
     }
 
     init(mediaFolder: URL = MediaPaths.defaultMediaFolder,
@@ -70,7 +96,14 @@ final class MediaLibrary: ObservableObject {
 
     /// Prefers the offline copy, falls back to the remote stream.
     func playbackURL(for item: MediaItem) -> URL? {
-        fileURL(for: item) ?? item.remoteURL
+        fileURL(for: item) ?? item.remoteURL.map { resolvedURL($0) }
+    }
+
+    /// Links are stored exactly as pasted (with 127.0.0.1). The configured PC address is applied
+    /// when playing or downloading, so changing the address later fixes every stored link.
+    func resolvedURL(_ url: URL) -> URL {
+        guard let base = streamingServerBase else { return url }
+        return MediaFileOperations.rewritingLoopback(url, toServer: base)
     }
 
     // MARK: - Importing local videos
@@ -126,11 +159,27 @@ final class MediaLibrary: ObservableObject {
 
     // MARK: - Remote streams and downloads
 
+    /// Validates what the user typed and adds it. Loopback links need a configured PC address first.
+    @discardableResult
+    func addRemoteStream(from text: String, title: String? = nil) throws -> MediaItem {
+        guard let url = MediaFileOperations.validatedRemoteURL(from: text) else { throw RemoteAddError.invalid }
+        if MediaFileOperations.isLoopbackHost(url.host) && streamingServerBase == nil {
+            throw RemoteAddError.loopbackWithoutServer
+        }
+        return addRemoteURL(url, title: title)
+    }
+
     /// Adds a direct http(s) video URL. Returns the new (or already existing) item.
     @discardableResult
-    func addRemoteURL(_ url: URL) -> MediaItem {
+    func addRemoteURL(_ url: URL, title: String? = nil) -> MediaItem {
         if let existing = items.first(where: { $0.remoteURL == url }) { return existing }
-        let item = MediaItem(title: MediaFileOperations.title(forRemoteURL: url), remoteURL: url)
+        let name: String
+        if let cleaned = title?.trimmingCharacters(in: .whitespacesAndNewlines), !cleaned.isEmpty {
+            name = cleaned
+        } else {
+            name = MediaFileOperations.title(forRemoteURL: url)
+        }
+        let item = MediaItem(title: name, remoteURL: url)
         items.insert(item, at: 0)
         saveIndex()
         return item
@@ -138,7 +187,12 @@ final class MediaLibrary: ObservableObject {
 
     /// Downloads a remote item for offline viewing. Runs in the foreground only.
     func download(_ item: MediaItem) async {
-        guard let remote = item.remoteURL, !item.isOffline, !downloading.contains(item.id) else { return }
+        guard let storedRemote = item.remoteURL, !item.isOffline, !downloading.contains(item.id) else { return }
+        let remote = resolvedURL(storedRemote)
+        if MediaFileOperations.isLoopbackHost(remote.host) {
+            statusMessage = "This link points to the device itself. Enter your PC's address under Settings > Streaming server first."
+            return
+        }
         downloading.insert(item.id)
         defer { downloading.remove(item.id) }
 
@@ -265,6 +319,7 @@ final class MediaLibrary: ObservableObject {
     }
 
     private func loadPreferences() {
+        streamingServerText = defaults.string(forKey: PreferenceKey.streamingServer) ?? ""
         if defaults.object(forKey: PreferenceKey.fontSize) != nil {
             subtitleFontSize = min(40, max(14, defaults.double(forKey: PreferenceKey.fontSize)))
         }

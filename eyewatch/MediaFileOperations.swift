@@ -118,9 +118,67 @@ enum MediaFileOperations {
     }
 
     static func title(forRemoteURL url: URL) -> String {
+        if let stream = serverStreamParts(url) {
+            return "Stream \(stream.hash.prefix(8)) · file \(stream.fileIndex)"
+        }
         let last = url.deletingPathExtension().lastPathComponent
         if last.isEmpty || last == "/" { return url.host ?? "Online video" }
         return last
+    }
+
+    // MARK: - Streaming-server links (for example Stremio: http://127.0.0.1:11470/<40-hex>/<file>)
+
+    /// True for addresses that mean "this very device": on an iPhone they never reach your PC.
+    static func isLoopbackHost(_ host: String?) -> Bool {
+        guard let host = host?.lowercased() else { return false }
+        if host == "localhost" || host == "::1" || host == "[::1]" || host == "0.0.0.0" { return true }
+        return host.range(of: "^127(\\.[0-9]{1,3}){3}$", options: .regularExpression) != nil
+    }
+
+    /// Turns what the user typed ("192.168.1.50", "192.168.1.50:11470", "http://pc.local:11470/")
+    /// into a base URL. Rejects loopback addresses, since those cannot work from a phone.
+    static func normalizedServerBase(from text: String) -> URL? {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !trimmed.contains("://") { trimmed = "http://" + trimmed }
+        guard var components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty,
+              !isLoopbackHost(host) else { return nil }
+        if components.port == nil && scheme == "http" { components.port = 11470 }
+        components.scheme = scheme
+        components.user = nil          // never keep credentials inside a stored URL
+        components.password = nil
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        return components.url
+    }
+
+    /// Replaces a loopback host (127.0.0.1, localhost) by the configured server, keeping path and query.
+    static func rewritingLoopback(_ url: URL, toServer base: URL) -> URL {
+        guard isLoopbackHost(url.host),
+              let baseHost = base.host,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        components.scheme = base.scheme
+        components.host = baseHost
+        components.port = base.port
+        return components.url ?? url
+    }
+
+    /// Recognises the "/<40 hex characters>/<number>" shape used by torrent streaming servers.
+    private static func serverStreamParts(_ url: URL) -> (hash: String, fileIndex: String)? {
+        let parts = url.path.split(separator: "/").map { String($0) }
+        guard parts.count == 2,
+              parts[0].count == 40, parts[0].allSatisfy({ $0.isHexDigit }),
+              !parts[1].isEmpty, parts[1].unicodeScalars.allSatisfy({ $0.value >= 48 && $0.value <= 57 })
+        else { return nil }
+        return (hash: parts[0], fileIndex: parts[1])
+    }
+
+    static func isServerStreamURL(_ url: URL) -> Bool {
+        serverStreamParts(url) != nil || url.port == 11470
     }
 
     static func isNonMediaMimeType(_ mimeType: String) -> Bool {
@@ -187,6 +245,40 @@ enum MediaDownloader {
                 }
             }
             task.resume()
+        }
+    }
+}
+
+/// Checks that a streaming server answers, without following redirects to other sites.
+enum StreamingServerTester {
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession,
+                        task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    /// - Returns: a short message for the user. Any HTTP answer counts as "reachable".
+    static func test(base: URL) async -> String {
+        var request = URLRequest(url: base)
+        request.timeoutInterval = 6
+        let target = "\(base.host ?? "server"):\(base.port.map { String($0) } ?? "")"
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request, delegate: NoRedirect())
+            if let http = response as? HTTPURLResponse {
+                return "Reached \(target). The server answered (HTTP \(http.statusCode))."
+            }
+            return "Reached \(target)."
+        } catch let error as URLError where error.code == .timedOut {
+            return "No answer from \(target). Check that the PC address is right, Stremio is running, and the Windows firewall allows it on private networks."
+        } catch let error as URLError where error.code == .notConnectedToInternet {
+            return "Could not reach \(target). If iOS asked for Local Network access and you declined, allow it in iPhone Settings > eyewatch. Also check that the iPhone is on the same Wi-Fi as the PC."
+        } catch {
+            return "Could not connect to \(target): \(error.localizedDescription)"
         }
     }
 }
