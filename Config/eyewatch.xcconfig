@@ -7,5 +7,5 @@
 //   - xcodebuild ... PRODUCT_BUNDLE_IDENTIFIER=com.yourname.eyewatch
 //   - GitHub Actions: repository variable EYEWATCH_BUNDLE_ID
 //   - Sideloadly: Advanced Options > Bundle ID
-EYEWATCH_BUNDLE_ID = io.github.CHANGE-ME.eyewatch
+EYEWATCH_BUNDLE_ID = io.github.EyeWatch.eyewatch
 PRODUCT_BUNDLE_IDENTIFIER = $(EYEWATCH_BUNDLE_ID)
