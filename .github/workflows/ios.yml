@@ -1,0 +1,108 @@
+name: iOS
+
+# Builds eyewatch on a GitHub-hosted macOS runner, so no Mac is needed.
+#   test       - unit tests on the iOS Simulator (no signing involved)
+#   unsigned-ipa - a device build with signing switched off, packaged as an .ipa.
+#                  Sideloadly signs it with YOUR Apple ID when you install it.
+# Nothing here uses certificates, provisioning profiles or Apple ID credentials.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Pick an iPhone simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -E 'iPhone [0-9]+' | head -1 | sed -nE 's/.*\(([0-9A-F-]{36})\).*/\1/p')
+          if [ -z "$UDID" ]; then echo "No iPhone simulator available"; xcrun simctl list devices available; exit 1; fi
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild test \
+            -project eyewatch.xcodeproj \
+            -scheme eyewatch \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -resultBundlePath build/tests.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee build/test.log | tail -n 80
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            build/tests.xcresult
+            build/test.log
+          if-no-files-found: ignore
+
+  unsigned-ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the bundle identifier is set
+        env:
+          BUNDLE_ID: ${{ vars.EYEWATCH_BUNDLE_ID }}
+        run: |
+          if [ -z "$BUNDLE_ID" ] && grep -q 'CHANGE-ME' Config/eyewatch.xcconfig; then
+            echo "::error::Set a unique bundle identifier first: either edit Config/eyewatch.xcconfig or add a repository variable named EYEWATCH_BUNDLE_ID (Settings > Secrets and variables > Actions > Variables)."
+            exit 1
+          fi
+
+      - name: Build for device without signing
+        env:
+          BUNDLE_ID: ${{ vars.EYEWATCH_BUNDLE_ID }}
+        run: |
+          set -o pipefail
+          mkdir -p build
+          EXTRA=""
+          if [ -n "$BUNDLE_ID" ]; then EXTRA="PRODUCT_BUNDLE_IDENTIFIER=$BUNDLE_ID"; fi
+          xcodebuild archive \
+            -project eyewatch.xcodeproj \
+            -scheme eyewatch \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/eyewatch.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            $EXTRA \
+            | tee build/archive.log | tail -n 60
+
+      - name: Package .ipa
+        run: |
+          APP=$(find build/eyewatch.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -1)
+          test -n "$APP" || { echo "::error::No .app found in the archive"; exit 1; }
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../eyewatch-unsigned.ipa Payload)
+          ls -lh build/eyewatch-unsigned.ipa
+
+      - name: Upload .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: eyewatch-unsigned-ipa
+          path: build/eyewatch-unsigned.ipa
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-log
+          path: build/archive.log
+          if-no-files-found: ignore
