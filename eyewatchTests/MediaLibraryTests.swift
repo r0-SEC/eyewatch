@@ -229,6 +229,38 @@ final class MediaLibraryTests: XCTestCase {
         XCTAssertEqual(library.playbackURL(for: item)?.absoluteString, "https://example.com/video.mp4")
     }
 
+    @MainActor func testConvertOnServerSwitchesPlaybackToHLS() throws {
+        let library = makeLibrary()
+        library.streamingServerText = "192.168.1.50"
+        let item = try library.addRemoteStream(from: "http://127.0.0.1:11470/845c5075fbf94cf777df365d7b894a1e91f0afb3/102")
+        XCTAssertFalse(try XCTUnwrap(library.playbackURL(for: item)).path.hasSuffix("master.m3u8"))
+        library.convertOnServer = true
+        let url = try XCTUnwrap(library.playbackURL(for: item))
+        XCTAssertTrue(url.path.hasSuffix("master.m3u8"))
+        XCTAssertEqual(url.host, "192.168.1.50")
+        XCTAssertEqual(item.remoteURL?.host, "127.0.0.1")   // the stored link is untouched
+    }
+
+    @MainActor func testAppearancePreferencesArePersisted() {
+        let first = makeLibrary()
+        first.theme = .light
+        first.accentChoice = .pink
+        first.showHero = false
+        first.showContinueWatching = false
+        first.showProgressBars = false
+        first.compactRows = true
+        first.convertOnServer = true
+
+        let second = makeLibrary()
+        XCTAssertEqual(second.theme, .light)
+        XCTAssertEqual(second.accentChoice, .pink)
+        XCTAssertFalse(second.showHero)
+        XCTAssertFalse(second.showContinueWatching)
+        XCTAssertFalse(second.showProgressBars)
+        XCTAssertTrue(second.compactRows)
+        XCTAssertTrue(second.convertOnServer)
+    }
+
     @MainActor func testServerAddressIsPersisted() {
         makeLibrary().streamingServerText = "192.168.1.50:11470"
         XCTAssertEqual(makeLibrary().streamingServerText, "192.168.1.50:11470")

@@ -88,7 +88,7 @@ final class PlayerModel: ObservableObject {
         var message = "This video can't be played."
         if let reason = item.error?.localizedDescription { message += "\n\(reason)" }
         if isServerStream {
-            message += "\n\nThis video comes from a streaming server. Check that the server is running on your PC, that the iPhone is on the same Wi-Fi, and that Local Network access is allowed for eyewatch (iPhone Settings > eyewatch). Videos from such servers are often MKV or use AC3/DTS sound, which the built-in iOS player cannot play."
+            message += "\n\nThis video comes from a streaming server. Check that the server is running on your PC, that the iPhone is on the same Wi-Fi, and that Local Network access is allowed for eyewatch (iPhone Settings > eyewatch). Videos from such servers are often MKV or use AC3/DTS sound, which the built-in iOS player cannot play. Try Settings > Compatibility > Convert video on the PC (HLS)."
         } else if MediaFileOperations.likelyUnsupportedByAVPlayer(fileName) {
             message += "\n\nThis file format (MKV, AVI, WebM and similar) is usually not supported by the built-in iOS player. Converting the video to MP4 (H.264/HEVC) usually fixes it."
         }

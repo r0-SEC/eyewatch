@@ -13,8 +13,15 @@ struct ContentView: View {
     @State private var isTestingServer = false
     @State private var searchText = ""
 
-    private let accent = Color(red: 0.42, green: 0.78, blue: 0.72)
-    private let background = Color(red: 0.045, green: 0.055, blue: 0.075)
+    private var accent: Color { library.accentChoice.color }
+    /// Dark navy in dark mode, the system grouped background in light mode.
+    private var background: Color {
+        Color(UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.045, green: 0.055, blue: 0.075, alpha: 1)
+                : .systemGroupedBackground
+        })
+    }
 
     private var filteredItems: [MediaItem] {
         searchText.isEmpty ? library.items : library.items.filter { $0.title.localizedCaseInsensitiveContains(searchText) }
@@ -42,7 +49,7 @@ struct ContentView: View {
                 .tabItem { Label("Settings", systemImage: "slider.horizontal.3") }.tag(4)
         }
         .tint(accent)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(library.theme.colorScheme)
         .fileImporter(isPresented: $showVideoImporter,
                       allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie],
                       allowsMultipleSelection: true) { result in
@@ -149,6 +156,7 @@ struct ContentView: View {
                     Spacer()
                     Image(systemName: "eye.circle.fill").font(.system(size: 34)).foregroundColor(accent)
                 }
+                if library.showHero {
                 ZStack(alignment: .bottomLeading) {
                     RoundedRectangle(cornerRadius: 22).fill(LinearGradient(colors: [Color(red: 0.12, green: 0.28, blue: 0.30), Color(red: 0.10, green: 0.12, blue: 0.18)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     VStack(alignment: .leading, spacing: 10) {
@@ -159,10 +167,11 @@ struct ContentView: View {
                                 .font(.subheadline.bold()).padding(.horizontal, 15).padding(.vertical, 10)
                                 .background(Color.white).foregroundColor(.black).clipShape(Capsule())
                         }.padding(.top, 4)
-                    }.padding(22)
+                    }.padding(22).foregroundColor(.white)
                 }.frame(height: 190)
+                }
 
-                if !continueWatching.isEmpty {
+                if library.showContinueWatching && !continueWatching.isEmpty {
                     Text("Continue watching").font(.title3.bold())
                     ForEach(continueWatching.prefix(3)) { item in mediaRow(item) }
                 }
@@ -252,12 +261,31 @@ struct ContentView: View {
 
     private var settingsScreen: some View {
         Form {
+            Section("Appearance") {
+                Picker("Theme", selection: $library.theme) {
+                    ForEach(AppTheme.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Accent color", selection: $library.accentChoice) {
+                    ForEach(AccentChoice.allCases) { Text($0.title).tag($0) }
+                }
+                Toggle("Banner on Home", isOn: $library.showHero)
+                Toggle("Continue watching on Home", isOn: $library.showContinueWatching)
+                Toggle("Progress bars", isOn: $library.showProgressBars)
+                Toggle("Compact list rows", isOn: $library.compactRows)
+            }
             Section("Playback") {
                 NavigationLink("Subtitle appearance") { SubtitleSettingsView(showsImport: false) }
                 Text("Direct HTTP(S) video links and files from the Files app are supported. MKV, AVI and WebM files usually cannot be played by the built-in iOS player. Torrentio needs a separate compatible streaming server and is not built in.")
                     .font(.caption).foregroundColor(.secondary)
             }
             streamingServerSection
+            Section {
+                Toggle("Convert video on the PC (HLS)", isOn: $library.convertOnServer)
+            } header: {
+                Text("Compatibility")
+            } footer: {
+                Text("For MKV files and AC3/DTS sound from the streaming server: the PC converts the video to H.264/AAC while you watch, so the built-in player can open it. Needs the server address above. Downloads are not converted.")
+            }
             Section("Storage") {
                 Text("Offline videos are stored inside the app and are not included in iCloud backups.")
                 Text("Deleting the app removes its local media.")
@@ -287,14 +315,14 @@ struct ContentView: View {
             HStack(spacing: 13) {
                 RoundedRectangle(cornerRadius: 12)
                     .fill(LinearGradient(colors: [.teal.opacity(0.45), .indigo.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 58, height: 72)
+                    .frame(width: library.compactRows ? 40 : 58, height: library.compactRows ? 50 : 72)
                     .overlay(Image(systemName: "play.fill").foregroundColor(.white))
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.title).font(.headline).lineLimit(2)
                     Text(item.isOffline ? "AVAILABLE OFFLINE" : "ONLINE STREAM")
                         .font(.system(size: 9, weight: .bold)).tracking(1.2)
                         .foregroundColor(item.isOffline ? .green : .cyan)
-                    if let fraction = item.watchedFraction {
+                    if library.showProgressBars, let fraction = item.watchedFraction {
                         ProgressView(value: fraction).tint(accent)
                     }
                 }
@@ -308,7 +336,7 @@ struct ContentView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Download for offline viewing")
                 }
-            }.padding(.vertical, 4)
+            }.padding(.vertical, library.compactRows ? 0 : 4)
         }.buttonStyle(.plain)
     }
 

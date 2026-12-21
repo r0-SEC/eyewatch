@@ -183,6 +183,23 @@ final class MediaFileOperationsTests: XCTestCase {
         XCTAssertEqual(MediaFileOperations.rewritingLoopback(remote, toServer: base), remote)
     }
 
+    func testHLSTranscodeURL() throws {
+        let base = try XCTUnwrap(MediaFileOperations.normalizedServerBase(from: "192.168.1.50:11470"))
+        let link = try XCTUnwrap(URL(string: "http://127.0.0.1:11470/\(streamHash)/102?external=1&download=1"))
+        let hls = try XCTUnwrap(MediaFileOperations.hlsTranscodeURL(for: link, server: base))
+        XCTAssertEqual(hls.host, "192.168.1.50")
+        XCTAssertEqual(hls.path, "/hlsv2/\(streamHash)/master.m3u8")
+        let query = try XCTUnwrap(hls.query)
+        XCTAssertTrue(query.hasPrefix("mediaURL=http%3A%2F%2F127.0.0.1%3A11470%2F\(streamHash)%2F102%3Fexternal%3D1%26download%3D1"))
+        XCTAssertTrue(query.contains("videoCodecs=h264"))
+        XCTAssertTrue(query.contains("audioCodecs=aac"))
+
+        let normal = try XCTUnwrap(URL(string: "https://example.com/a.mp4"))
+        XCTAssertNil(MediaFileOperations.hlsTranscodeURL(for: normal, server: base))
+        let foreign = try XCTUnwrap(URL(string: "http://10.0.0.9:11470/\(streamHash)/1"))
+        XCTAssertNil(MediaFileOperations.hlsTranscodeURL(for: foreign, server: base))
+    }
+
     func testServerStreamTitleAndDetection() throws {
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:11470/\(streamHash)/102?"))
         XCTAssertEqual(MediaFileOperations.title(forRemoteURL: url), "Stream 845c5075 · file 102")

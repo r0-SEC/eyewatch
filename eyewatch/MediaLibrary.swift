@@ -15,6 +15,32 @@ enum RemoteAddError: LocalizedError {
     }
 }
 
+enum AppTheme: String, CaseIterable, Identifiable {
+    case system, dark, light
+    var id: String { rawValue }
+    var title: String {
+        switch self { case .system: return "System"; case .dark: return "Dark"; case .light: return "Light" }
+    }
+    var colorScheme: ColorScheme? {
+        switch self { case .system: return nil; case .dark: return .dark; case .light: return .light }
+    }
+}
+
+enum AccentChoice: String, CaseIterable, Identifiable {
+    case teal, blue, pink, orange, green
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var color: Color {
+        switch self {
+        case .teal: return Color(red: 0.42, green: 0.78, blue: 0.72)
+        case .blue: return Color(red: 0.35, green: 0.60, blue: 0.98)
+        case .pink: return Color(red: 0.96, green: 0.45, blue: 0.65)
+        case .orange: return Color(red: 0.98, green: 0.62, blue: 0.25)
+        case .green: return Color(red: 0.45, green: 0.85, blue: 0.45)
+        }
+    }
+}
+
 @MainActor
 final class MediaLibrary: ObservableObject {
 
@@ -59,6 +85,31 @@ final class MediaLibrary: ObservableObject {
         MediaFileOperations.normalizedServerBase(from: streamingServerText)
     }
 
+    // MARK: App appearance and compatibility (remembered between launches)
+
+    @Published var theme: AppTheme = .dark {
+        didSet { defaults.set(theme.rawValue, forKey: PreferenceKey.theme) }
+    }
+    @Published var accentChoice: AccentChoice = .teal {
+        didSet { defaults.set(accentChoice.rawValue, forKey: PreferenceKey.accent) }
+    }
+    @Published var showHero: Bool = true {
+        didSet { defaults.set(showHero, forKey: PreferenceKey.showHero) }
+    }
+    @Published var showContinueWatching: Bool = true {
+        didSet { defaults.set(showContinueWatching, forKey: PreferenceKey.showContinue) }
+    }
+    @Published var showProgressBars: Bool = true {
+        didSet { defaults.set(showProgressBars, forKey: PreferenceKey.showProgress) }
+    }
+    @Published var compactRows: Bool = false {
+        didSet { defaults.set(compactRows, forKey: PreferenceKey.compactRows) }
+    }
+    /// Ask the streaming server to convert server links to HLS (H.264/AAC) when playing online.
+    @Published var convertOnServer: Bool = false {
+        didSet { defaults.set(convertOnServer, forKey: PreferenceKey.convertOnServer) }
+    }
+
     // MARK: Storage
 
     let mediaFolder: URL
@@ -72,6 +123,13 @@ final class MediaLibrary: ObservableObject {
         static let background = "subtitle.backgroundOpacity"
         static let bottomPadding = "subtitle.bottomPadding"
         static let streamingServer = "streamingServer.address"
+        static let theme = "app.theme"
+        static let accent = "app.accent"
+        static let showHero = "app.showHero"
+        static let showContinue = "app.showContinueWatching"
+        static let showProgress = "app.showProgressBars"
+        static let compactRows = "app.compactRows"
+        static let convertOnServer = "streamingServer.convertToHLS"
     }
 
     init(mediaFolder: URL = MediaPaths.defaultMediaFolder,
@@ -96,7 +154,13 @@ final class MediaLibrary: ObservableObject {
 
     /// Prefers the offline copy, falls back to the remote stream.
     func playbackURL(for item: MediaItem) -> URL? {
-        fileURL(for: item) ?? item.remoteURL.map { resolvedURL($0) }
+        if let local = fileURL(for: item) { return local }
+        guard let remote = item.remoteURL else { return nil }
+        if convertOnServer, let base = streamingServerBase,
+           let hls = MediaFileOperations.hlsTranscodeURL(for: remote, server: base) {
+            return hls
+        }
+        return resolvedURL(remote)
     }
 
     /// Links are stored exactly as pasted (with 127.0.0.1). The configured PC address is applied
@@ -332,5 +396,12 @@ final class MediaLibrary: ObservableObject {
         if defaults.object(forKey: PreferenceKey.bottomPadding) != nil {
             subtitleBottomPadding = min(200, max(20, defaults.double(forKey: PreferenceKey.bottomPadding)))
         }
+        if let raw = defaults.string(forKey: PreferenceKey.theme), let value = AppTheme(rawValue: raw) { theme = value }
+        if let raw = defaults.string(forKey: PreferenceKey.accent), let value = AccentChoice(rawValue: raw) { accentChoice = value }
+        if defaults.object(forKey: PreferenceKey.showHero) != nil { showHero = defaults.bool(forKey: PreferenceKey.showHero) }
+        if defaults.object(forKey: PreferenceKey.showContinue) != nil { showContinueWatching = defaults.bool(forKey: PreferenceKey.showContinue) }
+        if defaults.object(forKey: PreferenceKey.showProgress) != nil { showProgressBars = defaults.bool(forKey: PreferenceKey.showProgress) }
+        if defaults.object(forKey: PreferenceKey.compactRows) != nil { compactRows = defaults.bool(forKey: PreferenceKey.compactRows) }
+        if defaults.object(forKey: PreferenceKey.convertOnServer) != nil { convertOnServer = defaults.bool(forKey: PreferenceKey.convertOnServer) }
     }
 }

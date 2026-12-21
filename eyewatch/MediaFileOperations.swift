@@ -177,6 +177,25 @@ enum MediaFileOperations {
         return (hash: parts[0], fileIndex: parts[1])
     }
 
+    /// Builds a link that asks the streaming server to convert the video to HLS (H.264 + AAC),
+    /// which the iOS player can play even when the source is MKV or has AC3/DTS sound.
+    /// Only for server links ("/<40 hex>/<number>") that are loopback or already point at `base`.
+    /// The server fetches the source itself, so the inner link always uses 127.0.0.1.
+    /// NOTE: the endpoint shape (/hlsv2/<id>/master.m3u8?mediaURL=...) follows Stremio's server
+    /// and has not been verified against a real server yet.
+    static func hlsTranscodeURL(for original: URL, server base: URL) -> URL? {
+        guard let stream = serverStreamParts(original),
+              isLoopbackHost(original.host) || original.host == base.host,
+              var out = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        var inner = "http://127.0.0.1:\(base.port ?? 11470)/\(stream.hash)/\(stream.fileIndex)"
+        if let query = original.query, !query.isEmpty { inner += "?" + query }
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard let encoded = inner.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+        out.path = "/hlsv2/\(stream.hash)/master.m3u8"
+        out.percentEncodedQuery = "mediaURL=\(encoded)&videoCodecs=h264&audioCodecs=aac&maxAudioChannels=2"
+        return out.url
+    }
+
     static func isServerStreamURL(_ url: URL) -> Bool {
         serverStreamParts(url) != nil || url.port == 11470
     }
